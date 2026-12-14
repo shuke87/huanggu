@@ -1,54 +1,123 @@
 {
-  "schemaVersion": 1,
-  "manifest": {
-    "schemaVersion": 1,
-    "id": "com.example.json-api",
-    "name": "JSON 接口源模板",
-    "version": "1.0.0",
-    "apiVersion": "1",
-    "description": "把任意 JSON 接口站点接入 HGhubX 的可运行模板，改 CONFIG 与字段映射即可。",
-    "author": "",
-    "runtime": {
-      "kind": "quickjs",
-      "entry": "inline"
+  "source": "https://d2f1636icqru0f.cloudfront.net/",
+  "site": {
+    "name": "黄果短剧",
+    "title": "黄果短剧官网 - AI短剧、原创短剧在线观看",
+    "slogan": "·AI短剧与原创短剧在线观看",
+    "official_website": "huangguoai.com",
+    "official_channels": {
+      "x": "@huangguoai",
+      "telegram": "Telegram 频道",
+      "email": "huangguoaiai@gmail.com"
     },
-    "network": {
-      "origins": [
-        "https://api.example.com"
-      ],
-      "mediaOrigins": [
-        "https://cdn.example.com"
-      ],
-      "publishOrigins": []
-    },
-    "capabilities": {
-      "home": true,
-      "search": true,
-      "catalog": {
-        "categories": false,
-        "tags": false,
-        "rankings": false,
-        "authors": false
-      },
-      "detail": {
-        "episodes": true,
-        "related": false,
-        "comments": false
-      },
-      "playback": {
-        "hls": true,
-        "mp4": true,
-        "subtitles": false
-      },
-      "posts": false,
-      "account": false,
-      "lines": false
-    }
+    "domain_registered": "2026-07-15"
   },
-  "code": "/**\n * HGhubX 视频源模板（JSON 接口版）\n *\n * 说明：源插件运行在 QuickJS 沙箱里，没有 fetch / URL / Buffer / console / setTimeout，\n * 也不能用 document / window。所有网络请求都必须走宿主的 host.fetch / host.fetchAsync。\n *\n * 接入新站点时只需要改三处：\n *   1. CONFIG —— 接口路径、分页参数名、返回字段路径\n *   2. mapItem / mapEpisode —— 字段映射\n *   3. manifest.json —— id、name、origins、mediaOrigins、capabilities\n */\n\nconst CONFIG = {\n  endpoints: {\n    home: \"/api/videos\",\n    search: \"/api/search\",\n    detail: \"/api/videos/{id}\",\n    playback: \"/api/videos/{id}/play\",\n  },\n  // 上游返回 JSON 中列表数组与总数的所在路径，用点号表示层级，如 \"data.list\"\n  listPath: \"data.list\",\n  totalPath: \"data.total\",\n  // 请求参数名，按目标站点改；设为 null 表示不传该参数\n  params: {\n    page: \"page\",\n    size: \"pageSize\",\n    keyword: \"keyword\",\n    episode: \"ep\",\n  },\n  defaultOrigin: \"https://api.example.com\",\n};\n\n/* ------------------------------ 基础工具 ------------------------------ */\n\nfunction dig(obj, path) {\n  if (!path) return obj;\n  const parts = String(path).s
-plit(\".\");\n  let cur = obj;\n  for (let i = 0; i < parts.length; i++) {\n    if (cur === null || cur === undefined) return undefined;\n    cur = cur[parts[i]];\n  }\n  return cur;\n}\n\nfunction baseUrl(host) {\n  const fromHost = host && host.info && host.info.baseUrl;\n  return String(fromHost || CONFIG.defaultOrigin).replace(/\\/+$/, \"\");\n}\n\nfunction withQuery(url, params) {\n  const keys = Object.keys(params || {});\n  const parts = [];\n  for (let i = 0; i < keys.length; i++) {\n    const v = params[keys[i]];\n    if (v === undefined || v === null || v === \"\") continue;\n    parts.push(encodeURIComponent(keys[i]) + \"=\" + encodeURIComponent(String(v)));\n  }\n  if (!parts.length) return url;\n  return url + (url.indexOf(\"?\") >= 0 ? \"&\" : \"?\") + parts.join(\"&\");\n}\n\nfunction pageParams(page, size) {\n  const out = {};\n  if (CONFIG.params.page) out[CONFIG.params.page] = page;\n  if (CONFIG.params.size) out[CONFIG.params.size] = size;\n  return out;\n}\n\n// 统一请求：失败要抛出真实原因，不要 catch 后返回空列表（空列表只代表“查到了、但确实没有”）\nfunction requestJson(host, path, params) {\n  const url = withQuery(baseUrl(host) + path, params || {});\n  const res = host.fetch({\n    url: url,\n    method: \"GET\",\n    headers: { Accept: \"application/json\" },\n    timeoutMs: 10000,\n  });\n  if (!res || !res.ok) {\n    const status = res ? res.status : 0;\n    if (status === 401 || status === 403) {\n      throw new Error(\"SRC_COOKIE_REQUIRED: 站点要求登录后才能访问\");\n    }\n    throw new Error(\"HTTP \" + status + \" 上游接口请求失败\");\n  }\n  let data;\n  try {\n    data = JSON.parse(res.text);\n  } catch (e) {\n    throw new Error(\"上游返回的不是合法 JSON\");\n  }\n  // 业务码约定因站而异，这里给最常见的 { code: 0 } 写法，按需调整\n  if (data && typeof data.code === \"number\" && data.code !== 0) {\n    throw new Error(\"上游返回错误码 \" + data.code + (data.msg ? \"：\" + data.msg : \"\"));\n  }\n  return data;\n}\n\n/* ------------------------------ 字段映射 ------------------------------ */\n\nfunction toNumber(v, fallback) {\n  c
-onst n = Number(v);\n  return isFinite(n) ? n : fallback === undefined ? 0 : fallback;\n}\n\nfunction normalizeTags(raw) {\n  if (Array.isArray(raw)) {\n    const out = [];\n    for (let i = 0; i < raw.length; i++) {\n      const t = raw[i];\n      if (typeof t === \"string\") out.push(t);\n      else if (t && typeof t.name === \"string\") out.push(t.name);\n    }\n    return out;\n  }\n  if (typeof raw === \"string\" && raw) {\n    return raw.split(/[,，|]/).filter(function (s) { return !!s; });\n  }\n  return [];\n}\n\nfunction mapItem(raw) {\n  return {\n    id: toNumber(raw.id),\n    title: String(raw.title || raw.name || \"\"),\n    cover: String(raw.cover || raw.poster || raw.image || \"\"),\n    description: String(raw.description || raw.intro || \"\"),\n    tags: normalizeTags(raw.tags),\n    score: toNumber(raw.score || raw.rating),\n    episode_count: toNumber(raw.episodeCount || raw.episode_count || raw.episodes),\n    total_episodes: toNumber(raw.totalEpisodes || raw.total_episodes || raw.episodeCount || 0),\n    hot: toNumber(raw.hot || raw.views || raw.playCount),\n    like_count: toNumber(raw.likeCount || raw.like_count),\n    collect_count: toNumber(raw.collectCount || raw.collect_count),\n    comment_count: toNumber(raw.commentCount || raw.comment_count),\n    is_finished: !!(raw.finished || raw.isFinished || raw.is_finished),\n    is_original: toNumber(raw.isOriginal || raw.is_original),\n  };\n}\n\nfunction mapEpisode(raw, index) {\n  return {\n    ep_num: toNumber(raw.ep || raw.epNum || raw.ep_num || raw.index, index + 1),\n    title: String(raw.title || raw.name || \"第 \" + (index + 1) + \" 集\"),\n    duration: toNumber(raw.duration), // 秒\n    status: 1,\n  };\n}\n\n/* ------------------------------ 分页封装 ------------------------------ */\n\nfunction fetchPage(host, path, extra, page, size) {\n  const params = pageParams(page, size);\n  const extraKeys = Object.keys(extra || {});\n  for (let i = 0; i < extraKeys.length; i++) params[extraKeys[i]] =
-extra[extraKeys[i]];\n\n  const data = requestJson(host, path, params);\n  const list = dig(data, CONFIG.listPath);\n  if (!list || !list.length) {\n    const empty = !list;\n    if (empty && page > 1) {\n      return { items: [], pagination: { page: page, pages: page - 1, size: size, total: 0 } };\n    }\n  }\n  const arr = Array.isArray(list) ? list : [];\n  const total = toNumber(dig(data, CONFIG.totalPath), -1);\n  const effectiveTotal = total >= 0 ? total : arr.length;\n  return {\n    items: arr.map(mapItem),\n    pagination: {\n      page: page,\n      size: size,\n      total: effectiveTotal,\n      pages: effectiveTotal > 0 ? Math.ceil(effectiveTotal / size) : 0,\n    },\n  };\n}\n\nfunction fillPath(tpl, id) {\n  return String(tpl).replace(\"{id}\", encodeURIComponent(String(id)));\n}\n\n/* ------------------------------ 导出方法 ------------------------------ */\n\nmodule.exports = {\n  init() {\n    return { ok: true };\n  },\n\n  home(input, host) {\n    const page = Math.max(1, toNumber(input && input.page, 1));\n    const size = Math.max(1, toNumber(input && input.size, 20));\n    return fetchPage(host, CONFIG.endpoints.home, {}, page, size);\n  },\n\n  search(input, host) {\n    const q = String((input && input.q) || \"\").trim();\n    const page = Math.max(1, toNumber(input && input.page, 1));\n    const size = Math.max(1, toNumber(input && input.size, 20));\n    const extra = {};\n    if (CONFIG.params.keyword) extra[CONFIG.params.keyword] = q;\n    const result = fetchPage(host, CONFIG.endpoints.search, extra, page, size);\n    result.keyword = q;\n    return result;\n  },\n\n  detail(input, host) {\n    const id = toNumber(input && input.id);\n    if (!(id > 0)) throw new Error(\"影片 ID 无效\");\n    const data = requestJson(host, fillPath(CONFIG.endpoints.detail, id), {});\n    const raw = dig(data, \"data\") || data;\n    if (!raw || !raw.id) throw new Error(\"找不到影片（ID：\" + id + \"）\");\n\n    const item = mapItem(raw);\n    const rawEpisodes = dig(ra
-w, \"episodes\") || dig(raw, \"list\") || [];\n    const episodes = Array.isArray(rawEpisodes)\n      ? rawEpisodes.map(mapEpisode)\n      : [];\n\n    return {\n      id: item.id,\n      title: item.title,\n      description: item.description,\n      cover: item.cover,\n      tags: item.tags,\n      score: item.score,\n      episode_count: episodes.length || item.episode_count,\n      total_episodes: item.total_episodes || episodes.length,\n      episodes: episodes,\n      counts: {\n        hot: item.hot,\n        like: item.like_count,\n        collect: item.collect_count,\n        comment: item.comment_count,\n      },\n      author: raw.author ? { id: 0, name: String(raw.author.name || raw.author) } : undefined,\n      is_finished: item.is_finished,\n      is_original: item.is_original,\n    };\n  },\n\n  playback(input, host) {\n    const id = toNumber(input && input.id);\n    const ep = Math.max(1, toNumber(input && input.ep, 1));\n    if (!(id > 0)) throw new Error(\"影片 ID 无效\");\n\n    const params = {};\n    if (CONFIG.params.episode) params[CONFIG.params.episode] = ep;\n    const data = requestJson(host, fillPath(CONFIG.endpoints.playback, id), params);\n    const raw = dig(data, \"data\") || data;\n    const videoUrl = String(\n      (raw && (raw.videoUrl || raw.video_url || raw.url || raw.playUrl)) || \"\",\n    );\n    if (!/^https:\\/\\//.test(videoUrl)) {\n      throw new Error(\"该集没有可用的播放地址\");\n    }\n    return {\n      id: id,\n      ep: ep,\n      title: String((raw && raw.title) || \"第 \" + ep + \" 集\"),\n      duration: toNumber(raw && raw.duration),\n      video_url: videoUrl,\n      headers: { Referer: baseUrl(host) + \"/\" },\n    };\n  },\n};\n",
-  "updateUrls": []
+  "hero": {
+    "title": "东京牛头人：战国篇",
+    "rating": 9.4,
+    "status": "更新至2集",
+    "tags": ["大男主", "穿越"],
+    "synopsis": "我的妈！刚抓了我的爸偷情被打成重伤。 我和我表妹偷情就被打回到日本战国？傻逼牛太过分啦！我还没和清夏妹妹和百合子姐告白呢？不对，貌似这个时代的美女们也不少啊！OK，那我就继续当我的牛头人啦！"
+  },
+  "hot_tags": ["都市", "现代", "乱伦", "熟女", "大男主", "绿帽", "后宫", "母子", "系统", "校园", "古风", "奇幻", "脑洞", "甜宠", "职场", "ntr", "游戏", "逆袭", "大女主", "年下"],
+  "sections": [
+    {
+      "section": "黄果原创",
+      "items": [
+        { "title": "我觉醒了色轮眼", "genre": "超能力题材", "badges": ["原创", "新片"], "rating": 8.9, "status": "更新至2集", "tags": ["超能力", "都市", "校园", "同学"] },
+        { "title": "今天谁来取精", "genre": "都市题材", "badges": ["原创", "新片"], "rating": 9.0, "status": "更新至1集", "tags": ["都市", "校园", "后宫"] },
+{ "title": "心跳借给你十天", "genre": "都市题材", "badges": ["原创", "新片"], "rating": 8.9, "status": "更新至5集", "tags": ["都市", "甜宠", "男同"] },
+        { "title": "一纯一欲两生花", "genre": "现代题材", "badges": ["原创", "新片"], "rating": 8.9, "status": "更新至1集", "tags": ["现代", "大女主", "都市"] },
+        { "title": "驯服男娘上司", "genre": "都市题材", "badges": ["原创", "新片"], "rating": 8.8, "status": "更新至1集", "tags": ["都市", "职场", "sm", "男同"] },
+        { "title": "末世神屌", "genre": "现代题材", "badges": ["原创", "新片"], "rating": 8.9, "status": "更新至1集", "tags": ["现代", "末日", "系统", "男同"] }
+      ],
+      "featured": { "title": "操飞全场", "genre": "现代题材", "badges": ["原创", "新片"], "rating": 8.9, "status": "更新至2集", "views": "3.8w", "tags": ["现代", "系统", "男同"], "cta": "立即播放" }
+    },
+    {
+      "section": "精选推荐",
+      "items": [
+        { "title": "姐姐正在裸睡", "genre": "都市题材", "badges": ["原创", "热播"], "rating": 9.1, "status": "更新至10集", "tags": ["都市", "甜宠", "乱伦", "姐弟"] },
+        { "title": "不贞の绿帽岛", "genre": "乡村题材", "badges": ["原创", "热播"], "rating": 8.6, "status": "更新至4集", "tags": ["乡村", "奇幻", "绿帽"] },
+{ "title": "欲望支付APP", "genre": "大男主题材", "badges": ["原创", "热播"], "rating": 9.3, "status": "更新至4集", "tags": ["大男主", "系统", "后宫"] },
+        { "title": "强迫交换女友", "genre": "都市题材", "badges": ["原创", "新片"], "rating": 9.2, "status": "更新至3集", "tags": ["都市", "校园", "绿帽", "同学"] },
+        { "title": "混迹骑行圈之专操女骑手", "genre": "现代题材", "badges": ["原创", "热播"], "rating": 8.9, "status": "更新至12集", "tags": ["现代", "游戏", "都市"] },
+        { "title": "妈，既然世界明天重置", "genre": "都市题材", "badges": ["原创", "热播"], "rating": 9.0, "status": "更新至7集", "tags": ["都市", "校园", "乱伦", "母子"] }
+      ],
+      "featured": { "title": "吃精公寓的管理员", "genre": "都市题材", "badges": ["原创", "热播"], "rating": 8.9, "status": "更新至5集", "views": "183.2w", "tags": ["都市", "后宫", "ntr", "绿帽"], "cta": "立即播放" }
+    },
+    {
+      "section": "最近上新",
+      "items": [
+        { "title": "重生之我搞了全村的寡妇", "genre": "大男主题材", "badges": ["新片"], "rating": 7.5, "status": "更新至5集", "tags": ["大男主", "乡村", "重生"] },
+        { "title": "想看我的女友被当面侵犯", "genre": "现代题材", "badges": ["新片"], "rating": 8.2, "status": "更新至4集", "tags": ["现代", "都市", "ntr", "绿帽"] },
+{ "title": "妈妈陪我睡", "genre": "现代题材", "badges": ["新片"], "rating": 8.0, "status": "更新至5集", "tags": ["现代", "母子", "乱伦", "熟女"] },
+        { "title": "女友的朋友", "genre": "校园题材", "badges": [], "rating": 7.8, "status": "更新至10集", "tags": ["校园", "年下", "熟女", "绿帽"] },
+        { "title": "命运的奴隶", "genre": "奇幻题材", "badges": ["新片"], "rating": 8.5, "status": "更新至16集", "tags": ["奇幻", "异界", "后宫", "奴隶"] },
+        { "title": "财富爱情二选一", "genre": "现代题材", "badges": ["新片"], "rating": 8.5, "status": "更新至10集", "tags": ["现代", "都市", "ntr", "绿帽"] },
+        { "title": "金牌按摩师", "genre": "大男主题材", "badges": ["新片"], "rating": 8.0, "status": "更新至1集", "tags": ["大男主", "都市", "逆袭"] },
+        { "title": "我成了女神们的榨精器", "genre": "大男主题材", "badges": ["新片"], "rating": 8.5, "status": "更新至2集", "tags": ["大男主", "都市", "逆袭"] },
+        { "title": "指挥官不让我走", "genre": "穿越题材", "badges": ["新片"], "rating": 8.2, "status": "更新至5集", "tags": ["穿越", "甜宠", "男同"] },
+        { "title": "宁教我牛天下人休教天下人牛我", "genre": "古风题材", "badges": ["原创", "热播"], "rating": 8.7, "status": "更新至5集", "tags": ["古风", "穿越", "后宫", "绿帽"] }
+],
+      "featured": [
+        { "title": "恨与风流", "genre": "古风题材", "badges": ["原创", "热播"], "rating": 8.5, "status": "更新至3集", "views": "114.8w", "tags": ["古风", "权谋", "虐恋", "ntr"], "cta": "立即播放" },
+        { "title": "西游释厄传-三藏化缘", "genre": "脑洞题材", "badges": ["新片"], "rating": 7.8, "status": "更新至1集", "views": "10.6w", "tags": ["脑洞", "异界", "修仙", "熟女"], "cta": "立即播放" },
+        { "title": "太子殿下的绣娘", "genre": "宫廷题材", "badges": ["新片"], "rating": 7.9, "status": "更新至10集", "views": "10.4w", "tags": ["宫廷", "武侠", "熟女"], "cta": "立即播放" },
+        { "title": "榨干我吧植物娘", "genre": "脑洞题材", "badges": ["原创", "热播"], "rating": 9.0, "status": "更新至3集", "views": "176.4w", "tags": ["脑洞", "游戏", "奇幻", "后宫"], "cta": "立即播放" }
+      ]
+    },
+    {
+      "section": "热播短剧",
+      "items": [
+        { "title": "神瞳觉醒 第一季", "genre": "超能力题材", "badges": ["原创"], "rating": 9.5, "status": "全21集", "tags": ["超能力", "都市", "奇幻"] },
+        { "title": "女友帮我操闺蜜", "genre": "现代题材", "badges": ["热播"], "rating": 9.5, "status": "更新至17集", "tags": ["现代", "大男主", "都市", "绿帽"] },
+{ "title": "高三爱情故事", "genre": "现代题材", "badges": ["原创", "热播"], "rating": 9.5, "status": "更新至48集", "tags": ["现代", "校园", "同学"] },
+        { "title": "时停手表", "genre": "都市题材", "badges": ["原创", "热播"], "rating": 9.7, "status": "全10集", "tags": ["都市", "系统", "乱伦"] },
+        { "title": "少妇白洁", "genre": "现代题材", "badges": [], "rating": 9.0, "status": "更新至38集", "tags": ["现代", "校园", "职场"] },
+        { "title": "网调我的冰山妈妈", "genre": "现代题材", "badges": ["原创", "热播"], "rating": 9.7, "status": "更新至13集", "tags": ["现代", "都市", "sm", "乱伦", "母子"] },
+        { "title": "母上攻略", "genre": "都市题材", "badges": ["热播"], "rating": 9.3, "status": "更新至25集", "tags": ["都市", "乱伦", "年下", "母子"] },
+        { "title": "失踪的飞机杯", "genre": "都市题材", "badges": ["原创"], "rating": 9.6, "status": "全11集", "tags": ["都市", "奇幻", "乱伦"] },
+        { "title": "存在感：零", "genre": "现代题材", "badges": ["热播"], "rating": 9.7, "status": "更新至12集", "tags": ["现代", "娱乐圈", "职场"] },
+        { "title": "东京牛头人", "genre": "现代题材", "badges": ["原创", "热播"], "rating": 9.8, "status": "全13集", "tags": ["现代", "都市", "后宫", "ntr", "绿帽"] }
+],
+      "featured": [
+        { "title": "妈妈陪儿子高考", "genre": "现代题材", "badges": ["热播"], "rating": 9.3, "status": "更新至18集", "views": "1910.3w", "tags": ["现代", "乱伦", "绿帽", "母子"], "cta": "立即播放" },
+        { "title": "母子同欢", "genre": "都市题材", "badges": [], "rating": 9.5, "status": "更新至16集", "views": "1886.9w", "tags": ["都市", "乱伦", "母子"], "cta": "立即播放" },
+        { "title": "琼明神女录", "genre": "大女主题材", "badges": ["热播"], "rating": 9.6, "status": "更新至8集", "views": "1781.2w", "tags": ["大女主", "仙侠", "权谋"], "cta": "立即播放" },
+        { "title": "50元买断人妻", "genre": "大男主题材", "badges": ["原创"], "rating": 9.6, "status": "全14集", "views": "1731.6w", "tags": ["大男主", "都市", "系统", "熟女"], "cta": "立即播放" }
+      ]
+    }
+  ],
+  "topics": [
+    {
+      "title": "黄果短剧原创爆款专辑",
+      "count": 14,
+      "description": "精选黄果短剧平台最受欢迎的原创爆款作品，每一部都节奏紧凑、爽点密集、情绪价值拉满，适合一口气追完。这里只放经过市场验证的高播放、高完播原创剧集，帮你快速找到真正好看的短剧。"
+    },
+    {
+      "title": "精品高分AI短剧专辑",
+      "count": 81,
+      "description": "精品高分 AI 成人短剧专题，精选高人气、高评分 AI 原创短剧，每日持续更新。涵盖多种热门剧情与角色设定，为你带来高质量、高清流畅的观影体验。"
+    },
+    {
+      "title": "家庭伦理AI短剧专辑",
+      "count": 68,
+      "description": "本专辑面向成年观众，聚焦复杂家庭关系与现实伦理冲突，涵盖婚姻背叛、身份秘密、代际矛盾、利益纠葛和情感越界等题材。通过鲜明的人物关系、紧凑的剧情节奏与多重反转，呈现亲情、欲望与责任之间的艰难选择。"
+    },
+    {
+      "title": "校园青春AI短剧专辑",
+      "count": 11,
+      "description": "校园青春AI成人短剧是指以大学或成年青年校园生活为背景，结合青春情感、日常互动与成人向情节的AI生成短剧。内容通常围绕宿舍、教室、社团、恋爱关系等场景展开，强调人物关系的张力与情感冲突，同时包含明确的成人元素。"
+    },
+    {
+      "title": "末世重生AI短剧专辑",
+      "count": 29,
+      "description": "本专辑面向成年观众，聚焦末世重生后的生存博弈与欲望释放，涵盖身份重置、资源争夺、权力压迫、情感交易与肉体交易等题材。通过鲜明的人物关系、紧凑的剧情节奏与多重反转，呈现求生本能、欲望本能与人性底线之间的激烈冲突，展现极端环境下赤裸而真实的爱欲与背叛。"
+    },
+    {
+      "title": "古风穿越AI短剧专辑",
+      "count": 35,
+      "description": "精选高人气古风、武侠与穿越题材AI原创短剧，每日持续更新。涵盖现代人穿越古代、江湖恩怨、门派禁忌、侠客与红颜的情欲纠葛等多种热门设定，画质清晰流畅，带你沉浸式体验刀光剑影下的禁忌缠绵。"
+    }
+  ]
 }
