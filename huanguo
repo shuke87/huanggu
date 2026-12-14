@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "com.example.json-api",
+    "name": "JSON 接口源模板",
+    "version": "1.0.0",
+    "apiVersion": "1",
+    "description": "把任意 JSON 接口站点接入 HGhubX 的可运行模板，改 CONFIG 与字段映射即可。",
+    "author": "",
+    "runtime": {
+      "kind": "quickjs",
+      "entry": "inline"
+    },
+    "network": {
+      "origins": [
+        "https://api.example.com"
+      ],
+      "mediaOrigins": [
+        "https://cdn.example.com"
+      ],
+      "publishOrigins": []
+    },
+    "capabilities": {
+      "home": true,
+      "search": true,
+      "catalog": {
+        "categories": false,
+        "tags": false,
+        "rankings": false,
+        "authors": false
+      },
+      "detail": {
+        "episodes": true,
+        "related": false,
+        "comments": false
+      },
+      "playback": {
+        "hls": true,
+        "mp4": true,
+        "subtitles": false
+      },
+      "posts": false,
+      "account": false,
+      "lines": false
+    }
+  },
+  "code": "/**\n * HGhubX 视频源模板（JSON 接口版）\n *\n * 说明：源插件运行在 QuickJS 沙箱里，没有 fetch / URL / Buffer / console / setTimeout，\n * 也不能用 document / window。所有网络请求都必须走宿主的 host.fetch / host.fetchAsync。\n *\n * 接入新站点时只需要改三处：\n *   1. CONFIG —— 接口路径、分页参数名、返回字段路径\n *   2. mapItem / mapEpisode —— 字段映射\n *   3. manifest.json —— id、name、origins、mediaOrigins、capabilities\n */\n\nconst CONFIG = {\n  endpoints: {\n    home: \"/api/videos\",\n    search: \"/api/search\",\n    detail: \"/api/videos/{id}\",\n    playback: \"/api/videos/{id}/play\",\n  },\n  // 上游返回 JSON 中列表数组与总数的所在路径，用点号表示层级，如 \"data.list\"\n  listPath: \"data.list\",\n  totalPath: \"data.total\",\n  // 请求参数名，按目标站点改；设为 null 表示不传该参数\n  params: {\n    page: \"page\",\n    size: \"pageSize\",\n    keyword: \"keyword\",\n    episode: \"ep\",\n  },\n  defaultOrigin: \"https://api.example.com\",\n};\n\n/* ------------------------------ 基础工具 ------------------------------ */\n\nfunction dig(obj, path) {\n  if (!path) return obj;\n  const parts = String(path).s
+plit(\".\");\n  let cur = obj;\n  for (let i = 0; i < parts.length; i++) {\n    if (cur === null || cur === undefined) return undefined;\n    cur = cur[parts[i]];\n  }\n  return cur;\n}\n\nfunction baseUrl(host) {\n  const fromHost = host && host.info && host.info.baseUrl;\n  return String(fromHost || CONFIG.defaultOrigin).replace(/\\/+$/, \"\");\n}\n\nfunction withQuery(url, params) {\n  const keys = Object.keys(params || {});\n  const parts = [];\n  for (let i = 0; i < keys.length; i++) {\n    const v = params[keys[i]];\n    if (v === undefined || v === null || v === \"\") continue;\n    parts.push(encodeURIComponent(keys[i]) + \"=\" + encodeURIComponent(String(v)));\n  }\n  if (!parts.length) return url;\n  return url + (url.indexOf(\"?\") >= 0 ? \"&\" : \"?\") + parts.join(\"&\");\n}\n\nfunction pageParams(page, size) {\n  const out = {};\n  if (CONFIG.params.page) out[CONFIG.params.page] = page;\n  if (CONFIG.params.size) out[CONFIG.params.size] = size;\n  return out;\n}\n\n// 统一请求：失败要抛出真实原因，不要 catch 后返回空列表（空列表只代表“查到了、但确实没有”）\nfunction requestJson(host, path, params) {\n  const url = withQuery(baseUrl(host) + path, params || {});\n  const res = host.fetch({\n    url: url,\n    method: \"GET\",\n    headers: { Accept: \"application/json\" },\n    timeoutMs: 10000,\n  });\n  if (!res || !res.ok) {\n    const status = res ? res.status : 0;\n    if (status === 401 || status === 403) {\n      throw new Error(\"SRC_COOKIE_REQUIRED: 站点要求登录后才能访问\");\n    }\n    throw new Error(\"HTTP \" + status + \" 上游接口请求失败\");\n  }\n  let data;\n  try {\n    data = JSON.parse(res.text);\n  } catch (e) {\n    throw new Error(\"上游返回的不是合法 JSON\");\n  }\n  // 业务码约定因站而异，这里给最常见的 { code: 0 } 写法，按需调整\n  if (data && typeof data.code === \"number\" && data.code !== 0) {\n    throw new Error(\"上游返回错误码 \" + data.code + (data.msg ? \"：\" + data.msg : \"\"));\n  }\n  return data;\n}\n\n/* ------------------------------ 字段映射 ------------------------------ */\n\nfunction toNumber(v, fallback) {\n  c
+onst n = Number(v);\n  return isFinite(n) ? n : fallback === undefined ? 0 : fallback;\n}\n\nfunction normalizeTags(raw) {\n  if (Array.isArray(raw)) {\n    const out = [];\n    for (let i = 0; i < raw.length; i++) {\n      const t = raw[i];\n      if (typeof t === \"string\") out.push(t);\n      else if (t && typeof t.name === \"string\") out.push(t.name);\n    }\n    return out;\n  }\n  if (typeof raw === \"string\" && raw) {\n    return raw.split(/[,，|]/).filter(function (s) { return !!s; });\n  }\n  return [];\n}\n\nfunction mapItem(raw) {\n  return {\n    id: toNumber(raw.id),\n    title: String(raw.title || raw.name || \"\"),\n    cover: String(raw.cover || raw.poster || raw.image || \"\"),\n    description: String(raw.description || raw.intro || \"\"),\n    tags: normalizeTags(raw.tags),\n    score: toNumber(raw.score || raw.rating),\n    episode_count: toNumber(raw.episodeCount || raw.episode_count || raw.episodes),\n    total_episodes: toNumber(raw.totalEpisodes || raw.total_episodes || raw.episodeCount || 0),\n    hot: toNumber(raw.hot || raw.views || raw.playCount),\n    like_count: toNumber(raw.likeCount || raw.like_count),\n    collect_count: toNumber(raw.collectCount || raw.collect_count),\n    comment_count: toNumber(raw.commentCount || raw.comment_count),\n    is_finished: !!(raw.finished || raw.isFinished || raw.is_finished),\n    is_original: toNumber(raw.isOriginal || raw.is_original),\n  };\n}\n\nfunction mapEpisode(raw, index) {\n  return {\n    ep_num: toNumber(raw.ep || raw.epNum || raw.ep_num || raw.index, index + 1),\n    title: String(raw.title || raw.name || \"第 \" + (index + 1) + \" 集\"),\n    duration: toNumber(raw.duration), // 秒\n    status: 1,\n  };\n}\n\n/* ------------------------------ 分页封装 ------------------------------ */\n\nfunction fetchPage(host, path, extra, page, size) {\n  const params = pageParams(page, size);\n  const extraKeys = Object.keys(extra || {});\n  for (let i = 0; i < extraKeys.length; i++) params[extraKeys[i]] =
+extra[extraKeys[i]];\n\n  const data = requestJson(host, path, params);\n  const list = dig(data, CONFIG.listPath);\n  if (!list || !list.length) {\n    const empty = !list;\n    if (empty && page > 1) {\n      return { items: [], pagination: { page: page, pages: page - 1, size: size, total: 0 } };\n    }\n  }\n  const arr = Array.isArray(list) ? list : [];\n  const total = toNumber(dig(data, CONFIG.totalPath), -1);\n  const effectiveTotal = total >= 0 ? total : arr.length;\n  return {\n    items: arr.map(mapItem),\n    pagination: {\n      page: page,\n      size: size,\n      total: effectiveTotal,\n      pages: effectiveTotal > 0 ? Math.ceil(effectiveTotal / size) : 0,\n    },\n  };\n}\n\nfunction fillPath(tpl, id) {\n  return String(tpl).replace(\"{id}\", encodeURIComponent(String(id)));\n}\n\n/* ------------------------------ 导出方法 ------------------------------ */\n\nmodule.exports = {\n  init() {\n    return { ok: true };\n  },\n\n  home(input, host) {\n    const page = Math.max(1, toNumber(input && input.page, 1));\n    const size = Math.max(1, toNumber(input && input.size, 20));\n    return fetchPage(host, CONFIG.endpoints.home, {}, page, size);\n  },\n\n  search(input, host) {\n    const q = String((input && input.q) || \"\").trim();\n    const page = Math.max(1, toNumber(input && input.page, 1));\n    const size = Math.max(1, toNumber(input && input.size, 20));\n    const extra = {};\n    if (CONFIG.params.keyword) extra[CONFIG.params.keyword] = q;\n    const result = fetchPage(host, CONFIG.endpoints.search, extra, page, size);\n    result.keyword = q;\n    return result;\n  },\n\n  detail(input, host) {\n    const id = toNumber(input && input.id);\n    if (!(id > 0)) throw new Error(\"影片 ID 无效\");\n    const data = requestJson(host, fillPath(CONFIG.endpoints.detail, id), {});\n    const raw = dig(data, \"data\") || data;\n    if (!raw || !raw.id) throw new Error(\"找不到影片（ID：\" + id + \"）\");\n\n    const item = mapItem(raw);\n    const rawEpisodes = dig(ra
+w, \"episodes\") || dig(raw, \"list\") || [];\n    const episodes = Array.isArray(rawEpisodes)\n      ? rawEpisodes.map(mapEpisode)\n      : [];\n\n    return {\n      id: item.id,\n      title: item.title,\n      description: item.description,\n      cover: item.cover,\n      tags: item.tags,\n      score: item.score,\n      episode_count: episodes.length || item.episode_count,\n      total_episodes: item.total_episodes || episodes.length,\n      episodes: episodes,\n      counts: {\n        hot: item.hot,\n        like: item.like_count,\n        collect: item.collect_count,\n        comment: item.comment_count,\n      },\n      author: raw.author ? { id: 0, name: String(raw.author.name || raw.author) } : undefined,\n      is_finished: item.is_finished,\n      is_original: item.is_original,\n    };\n  },\n\n  playback(input, host) {\n    const id = toNumber(input && input.id);\n    const ep = Math.max(1, toNumber(input && input.ep, 1));\n    if (!(id > 0)) throw new Error(\"影片 ID 无效\");\n\n    const params = {};\n    if (CONFIG.params.episode) params[CONFIG.params.episode] = ep;\n    const data = requestJson(host, fillPath(CONFIG.endpoints.playback, id), params);\n    const raw = dig(data, \"data\") || data;\n    const videoUrl = String(\n      (raw && (raw.videoUrl || raw.video_url || raw.url || raw.playUrl)) || \"\",\n    );\n    if (!/^https:\\/\\//.test(videoUrl)) {\n      throw new Error(\"该集没有可用的播放地址\");\n    }\n    return {\n      id: id,\n      ep: ep,\n      title: String((raw && raw.title) || \"第 \" + ep + \" 集\"),\n      duration: toNumber(raw && raw.duration),\n      video_url: videoUrl,\n      headers: { Referer: baseUrl(host) + \"/\" },\n    };\n  },\n};\n",
+  "updateUrls": []
+}
